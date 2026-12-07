@@ -2,26 +2,27 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Download,
-  FileArchive,
-  ImagePlus,
+  Crop,
   Loader2,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
-  Tv,
-  Upload,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   CropEditor,
   TARGET_CAMPAIGN,
   TARGET_LOGO,
   TARGET_VALIDITY,
 } from "@/components/mactv/CropEditor";
+import { EmptyStudioHero } from "@/components/mactv/EmptyStudioHero";
 import { OfferReviewPanel } from "@/components/mactv/OfferReviewPanel";
+import { StudioHeader } from "@/components/mactv/StudioHeader";
+import { StudioSidebar } from "@/components/mactv/StudioSidebar";
+import { TvPreviewStage } from "@/components/mactv/TvPreviewStage";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { analyzeOfferFn, getCapabilitiesFn, removeBackgroundFn } from "@/lib/mactv/analyze-fn";
-import { BACKGROUNDS } from "@/lib/mactv/backgrounds";
 import { canvasToBlob, composeSource, downloadBlob } from "@/lib/mactv/compose";
 import {
   computeImageHash,
@@ -42,12 +43,12 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Mac TV — Conversor Inteligente de Ofertas" },
+      { title: "Mac TV — Studio de Ofertas 1920×1080" },
       {
         name: "description",
         content: "Converta artes de ofertas de supermercado em telas 1920×1080 para TV.",
       },
-      { property: "og:title", content: "Mac TV — Conversor Inteligente de Ofertas" },
+      { property: "og:title", content: "Mac TV — Studio de Ofertas 1920×1080" },
       {
         property: "og:description",
         content: "Converta artes de ofertas de supermercado em telas 1920×1080 para TV.",
@@ -91,25 +92,32 @@ function Index() {
     validityText: "",
   });
   const [previews, setPreviews] = useState<Record<string, string[]>>({});
+  const [activeScreenIndex, setActiveScreenIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [capabilities, setCapabilities] = useState<ServerCapabilities | null>(null);
   const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
   const [drawTarget, setDrawTarget] = useState<string | "new-product">("new-product");
   const [segmentationNotice, setSegmentationNotice] = useState<string | null>(null);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Cache structured AI results by imageHash so layout/bg/text edits never re-run AI
   const analysisCacheRef = useRef<Record<string, AiAnalysisResult>>({});
   const fileRef = useRef<HTMLInputElement>(null);
-  const bgRef = useRef<HTMLInputElement>(null);
   const cropSectionRef = useRef<HTMLElement>(null);
 
   const active = sources.find((s) => s.id === activeId) ?? sources[0];
+  const activePreviews = active ? (previews[active.id] ?? []) : [];
 
   useEffect(() => {
     void getCapabilitiesFn()
       .then((cap) => setCapabilities(cap))
       .catch(() => setCapabilities(null));
   }, []);
+
+  useEffect(() => {
+    if (activeScreenIndex >= activePreviews.length && activePreviews.length > 0) {
+      setActiveScreenIndex(0);
+    }
+  }, [activePreviews.length, activeScreenIndex]);
 
   const updateSource = (id: string, updater: Partial<Source> | ((prev: Source) => Source)) => {
     setSources((prev) =>
@@ -154,22 +162,22 @@ function Index() {
 
       analysisCacheRef.current[src.imageHash] = res.analysis;
       updateSource(src.id, (prev) => applyAnalysisToSource(prev, res.analysis));
+      toast.success(
+        `Análise concluída: ${res.analysis.products.length} oferta(s) identificada(s).`,
+      );
     } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Não foi possível completar a análise visual com IA.";
       updateSource(src.id, {
         analysisStatus: "error",
-        analysisError: {
-          code: "REQUEST_ERROR",
-          message:
-            err instanceof Error
-              ? err.message
-              : "Não foi possível completar a análise visual com IA.",
-        },
+        analysisError: { code: "REQUEST_ERROR", message: msg },
       });
+      toast.error(msg);
     }
   };
 
   const addFiles = async (files: FileList | null) => {
-    if (!files) return;
+    if (!files || files.length === 0) return;
     setBusy(true);
     const added: Source[] = [];
     for (const f of Array.from(files)) {
@@ -187,7 +195,7 @@ function Index() {
         dataUrl,
         imageHash,
         img,
-        mode: "recreate", // Default primary mode: Recriar para TV
+        mode: "recreate",
         analysisStatus: cached ? "done" : "idle",
         analysisError: null,
         analysis: cached ?? null,
@@ -208,12 +216,18 @@ function Index() {
     if (added.length > 0) {
       setSources((p) => [...p, ...added]);
       setActiveId(added[0]!.id);
+      setActiveScreenIndex(0);
       setSelectedTarget(null);
       setDrawTarget("new-product");
+      setMobileSidebarOpen(false);
+      toast.success(
+        `${added.length} ${added.length === 1 ? "arte adicionada" : "artes adicionadas"}.`,
+      );
+    } else {
+      toast.error("Selecione imagens nos formatos JPG, PNG ou WebP.");
     }
     setBusy(false);
 
-    // Run real multimodal AI analysis automatically for new uploads without cache
     for (const src of added) {
       if (!analysisCacheRef.current[src.imageHash]) {
         void runAiAnalysis(src);
@@ -225,20 +239,28 @@ function Index() {
     const t = setTimeout(() => {
       const next: Record<string, string[]> = {};
       for (const s of sources) {
-        next[s.id] = composeSource(s, settings).map((c) => c.toDataURL("image/jpeg", 0.78));
+        next[s.id] = composeSource(s, settings).map((c) => c.toDataURL("image/jpeg", 0.8));
       }
       setPreviews(next);
-    }, 120);
+    }, 100);
     return () => clearTimeout(t);
   }, [sources, settings]);
 
   const exportOne = async (s: Source, fmt: "jpg" | "png") => {
-    const pages = composeSource(s, settings);
-    for (const [i, c] of pages.entries()) {
-      downloadBlob(
-        await canvasToBlob(c, fmt),
-        `${s.name}-tv${pages.length > 1 ? `-${i + 1}` : ""}.${fmt}`,
-      );
+    setBusy(true);
+    try {
+      const pages = composeSource(s, settings);
+      for (const [i, c] of pages.entries()) {
+        downloadBlob(
+          await canvasToBlob(c, fmt),
+          `${s.name}-tv${pages.length > 1 ? `-${i + 1}` : ""}.${fmt}`,
+        );
+      }
+      toast.success(`${pages.length} arquivo(s) ${fmt.toUpperCase()} 1920×1080 exportado(s).`);
+    } catch {
+      toast.error("Erro ao exportar imagem.");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -257,6 +279,9 @@ function Index() {
         await zip.generateAsync({ type: "blob", compression: "STORE" }),
         "mac-tv-ofertas.zip",
       );
+      toast.success(`Pacote ZIP (${n} tela(s) ${fmt.toUpperCase()} 1920×1080) baixado.`);
+    } catch {
+      toast.error("Erro ao gerar pacote ZIP.");
     } finally {
       setBusy(false);
     }
@@ -339,6 +364,7 @@ function Index() {
     const res = await removeBackgroundFn({ data: { imageDataUrl: cropUrl } });
     if (!res.ok) {
       setSegmentationNotice(res.message);
+      toast.error(res.message);
       return;
     }
     const img = await loadImage(res.imageDataUrl);
@@ -355,291 +381,258 @@ function Index() {
           : o,
       ),
     }));
+    toast.success("Fundo removido do recorte.");
   };
 
   const totalScreens = Object.values(previews).reduce((a, p) => a + p.length, 0);
 
+  const sidebarProps = {
+    sources,
+    activeId: active?.id ?? null,
+    settings,
+    busy,
+    onAddFiles: (files: FileList | null) => void addFiles(files),
+    onSelectSource: (id: string) => {
+      setActiveId(id);
+      setActiveScreenIndex(0);
+      setSelectedTarget(null);
+      setMobileSidebarOpen(false);
+    },
+    onRemoveSource: (id: string) => {
+      setSources((p) => p.filter((x) => x.id !== id));
+      if (activeId === id) setSelectedTarget(null);
+    },
+    onUpdateSettings: setSettings,
+    onTriggerFilePicker: () => fileRef.current?.click(),
+  };
+
+  const renderProcessingBadge = (s: Source) => {
+    if (s.mode === "safe") {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2A3443] bg-[#1B2330] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8]">
+          <ShieldCheck className="h-3.5 w-3.5" /> Modo seguro ativo
+        </span>
+      );
+    }
+    if (s.analysisStatus === "analyzing") {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F43F4B]/40 bg-[#F43F4B]/15 px-2.5 py-1 text-[11px] font-medium text-[#F8FAFC]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F43F4B]" /> Analisando arte…
+        </span>
+      );
+    }
+    if (s.offers.some((o) => o.needsReview)) {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300">
+          <AlertTriangle className="h-3.5 w-3.5" /> Revisão pendente
+        </span>
+      );
+    }
+    if (s.offers.length > 0) {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+          <Sparkles className="h-3.5 w-3.5" /> Pronto para exportar
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2A3443] bg-[#1B2330] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8]">
+        Aguardando produtos
+      </span>
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
-        <div className="flex items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-lg bg-primary text-primary-foreground">
-            <Tv className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-lg font-semibold leading-tight">Mac TV</h1>
-            <p className="text-xs text-muted-foreground">
-              Conversor Inteligente de Ofertas · 1920 × 1080
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {capabilities && (
-            <span
-              className={cn(
-                "hidden rounded-md border px-2.5 py-1 text-xs md:inline-flex",
-                capabilities.aiConfigured
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                  : "border-amber-500/40 bg-amber-500/10 text-amber-300",
-              )}
-            >
-              {capabilities.aiConfigured
-                ? `IA: ${capabilities.aiProvider}`
-                : "IA não configurada (modo manual disponível)"}
-            </span>
-          )}
-          <button
-            disabled={!sources.length || busy}
-            onClick={() => exportZip("jpg")}
-            className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
-          >
-            <FileArchive className="h-4 w-4" /> Baixar ZIP (JPG)
-          </button>
-          <button
-            disabled={!sources.length || busy}
-            onClick={() => exportZip("png")}
-            className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm hover:bg-accent disabled:opacity-40"
-          >
-            ZIP (PNG)
-          </button>
-        </div>
-      </header>
+    <div className="min-h-screen bg-[#0B0F17] text-[#F8FAFC]">
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        aria-label="Enviar artes"
+        onChange={(e) => {
+          void addFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
 
-      <div className="grid gap-6 p-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <aside className="space-y-6">
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Artes
-            </h2>
-            <button
-              onClick={() => fileRef.current?.click()}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                void addFiles(e.dataTransfer.files);
-              }}
-              className="flex w-full flex-col items-center gap-2 rounded-lg border-2 border-dashed border-border p-6 text-sm text-muted-foreground hover:border-primary hover:text-foreground"
-            >
-              <Upload className="h-6 w-6" />{" "}
-              {busy ? "Processando…" : "Enviar imagens (JPG, PNG, WebP)"}
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              multiple
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              aria-label="Enviar artes"
-              onChange={(e) => {
-                void addFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <ul className="space-y-1">
-              {sources.map((s) => (
-                <li key={s.id}>
-                  <div
-                    className={cn(
-                      "grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 rounded-md p-1.5",
-                      active?.id === s.id ? "bg-accent" : "hover:bg-accent/50",
-                    )}
-                  >
-                    <img src={s.url} alt="" className="h-10 w-10 rounded object-cover" />
-                    <button
-                      onClick={() => {
-                        setActiveId(s.id);
-                        setSelectedTarget(null);
-                      }}
-                      className="min-w-0 text-left"
-                    >
-                      <div className="truncate text-sm">{s.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {s.mode === "safe"
-                          ? "Modo seguro"
-                          : s.analysisStatus === "analyzing"
-                            ? "Analisando com IA…"
-                            : `${s.offers.length} produto(s)`}
-                      </div>
-                    </button>
-                    <button
-                      aria-label="Remover"
-                      onClick={() => setSources((p) => p.filter((x) => x.id !== s.id))}
-                      className="p-1 text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
+      <StudioHeader
+        hasSources={sources.length > 0}
+        hasActive={Boolean(active)}
+        busy={busy}
+        totalScreens={totalScreens}
+        capabilities={capabilities}
+        onToggleSidebar={() => setMobileSidebarOpen(true)}
+        onExportActive={(fmt) => {
+          if (active) void exportOne(active, fmt);
+        }}
+        onExportZip={(fmt) => void exportZip(fmt)}
+      />
 
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Fundo
-            </h2>
-            <div className="grid grid-cols-5 gap-2">
-              {BACKGROUNDS.map((b) => (
-                <button
-                  key={b.id}
-                  title={b.name}
-                  aria-label={b.name}
-                  onClick={() => setSettings((s) => ({ ...s, backgroundId: b.id, customBg: null }))}
-                  className={cn(
-                    "aspect-video rounded border-2",
-                    !settings.customBg && settings.backgroundId === b.id
-                      ? "border-foreground"
-                      : "border-transparent",
-                  )}
-                  style={{ background: b.swatch }}
-                />
-              ))}
-            </div>
-            <button
-              onClick={() => bgRef.current?.click()}
-              className={cn(
-                "inline-flex w-full items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-accent",
-                settings.customBg ? "border-foreground" : "border-border",
-              )}
-            >
-              <ImagePlus className="h-4 w-4" />{" "}
-              {settings.customBg ? "Fundo próprio ativo" : "Usar fundo próprio"}
-            </button>
-            <input
-              ref={bgRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                const img = await loadImage(URL.createObjectURL(f));
-                setSettings((s) => ({ ...s, customBg: img }));
-              }}
-            />
-          </section>
+      {/* Collapsible sidebar drawer for tablet and mobile */}
+      <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+        <SheetContent
+          side="left"
+          className="w-[310px] border-r border-[#2A3443] bg-[#141A24] p-0 text-[#F8FAFC] overflow-y-auto"
+        >
+          <SheetHeader className="border-b border-[#2A3443] px-4 py-3 text-left">
+            <SheetTitle className="text-sm font-semibold text-[#F8FAFC]">
+              Controles do Estúdio
+            </SheetTitle>
+          </SheetHeader>
+          <StudioSidebar {...sidebarProps} />
+        </SheetContent>
+      </Sheet>
 
-          <section className="space-y-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Layout
-            </h2>
-            <div className="grid grid-cols-2 gap-2">
-              {([4, 6] as const).map((g) => (
-                <button
-                  key={g}
-                  onClick={() => setSettings((s) => ({ ...s, grid: g }))}
-                  className={cn(
-                    "rounded-md border px-3 py-1.5 text-sm",
-                    settings.grid === g
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border hover:bg-accent",
-                  )}
-                >
-                  {g} por tela
-                </button>
-              ))}
-            </div>
-            <label className="block space-y-1 text-sm">
-              <span className="text-muted-foreground">Nome do mercado (se não houver logo)</span>
-              <input
-                value={settings.storeName}
-                onChange={(e) => setSettings((s) => ({ ...s, storeName: e.target.value }))}
-                className="w-full rounded-md border border-input bg-background px-3 py-1.5"
-              />
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="text-muted-foreground">Validade (se não houver recorte)</span>
-              <input
-                value={settings.validityText}
-                placeholder="Ofertas válidas até…"
-                onChange={(e) => setSettings((s) => ({ ...s, validityText: e.target.value }))}
-                className="w-full rounded-md border border-input bg-background px-3 py-1.5"
-              />
-            </label>
-          </section>
+      <div className="grid lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)]">
+        {/* Fixed independent-scrolling sidebar on desktop/notebook */}
+        <aside className="hidden border-r border-[#2A3443] bg-[#141A24] lg:block lg:sticky lg:top-16 lg:h-[calc(100vh-4rem)] lg:overflow-y-auto">
+          <StudioSidebar {...sidebarProps} />
         </aside>
 
-        <main className="min-w-0 space-y-6">
+        {/* Main Studio Workspace */}
+        <main className="min-w-0 p-4 sm:p-5 lg:p-6">
           {!active ? (
-            <div className="grid min-h-[60vh] place-items-center rounded-xl border border-dashed border-border text-center p-6">
-              <div className="max-w-md space-y-2 text-muted-foreground">
-                <Tv className="mx-auto h-10 w-10" />
-                <p className="text-foreground font-medium">
-                  Envie uma ou mais artes de ofertas para começar
-                </p>
-                <p className="text-sm">
-                  O modo principal <strong>Recriar para TV</strong> separa logo, campanha, produtos,
-                  preços, unidades e validade para recompor em 1920 × 1080 no navegador.
-                </p>
-              </div>
-            </div>
+            <EmptyStudioHero
+              busy={busy}
+              onSelectImages={() => fileRef.current?.click()}
+              onDropFiles={(files) => void addFiles(files)}
+            />
           ) : (
-            <>
-              {/* Primary action bar + live AI status */}
-              <section
-                ref={cropSectionRef}
-                className="space-y-4 rounded-xl border border-border bg-card p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-semibold">Recriar para TV · {active.name}</h2>
-                    <p className="text-xs text-muted-foreground">
-                      Separação de elementos e conferência antes da exportação 1920 × 1080
-                    </p>
+            <div className="mx-auto max-w-[1440px] space-y-5">
+              {/* Internal Workspace Header */}
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2A3443] bg-[#141A24] px-4 py-3.5 shadow-sm">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="truncate text-base font-bold text-[#F8FAFC]">{active.name}</h2>
+                    {renderProcessingBadge(active)}
                   </div>
-                  <div className="flex flex-wrap gap-2 text-sm">
-                    <button
-                      type="button"
-                      disabled={active.analysisStatus === "analyzing"}
-                      onClick={() => {
-                        if (active.mode === "safe") {
-                          updateSource(active.id, { mode: "recreate" });
-                          if (active.analysisStatus === "idle") {
-                            void runAiAnalysis(active);
-                          }
-                        } else {
-                          void runAiAnalysis(active, { force: true });
-                        }
-                      }}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 font-medium transition-colors disabled:opacity-50",
-                        active.mode === "recreate"
-                          ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                          : "border border-primary text-primary hover:bg-primary/10",
-                      )}
-                    >
-                      {active.analysisStatus === "analyzing" ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" /> Analisando com IA…
-                        </>
-                      ) : active.mode === "recreate" && active.analysis ? (
-                        <>
-                          <RefreshCw className="h-4 w-4" /> Recriar para TV (Reanalisar)
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="h-4 w-4" /> Recriar para TV
-                        </>
-                      )}
-                    </button>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
+                    <span>
+                      {active.offers.length}{" "}
+                      {active.offers.length === 1
+                        ? "produto identificado"
+                        : "produtos identificados"}
+                    </span>
+                    <span className="text-[#2A3443]">•</span>
+                    <span>
+                      {activePreviews.length}{" "}
+                      {activePreviews.length === 1 ? "tela gerada" : "telas geradas"}
+                    </span>
+                    <span className="text-[#2A3443]">•</span>
+                    <span>
+                      {active.img.naturalWidth} × {active.img.naturalHeight}px
+                    </span>
+                  </div>
+                </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSource(active.id, {
-                          mode: active.mode === "safe" ? "recreate" : "safe",
-                        })
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={active.analysisStatus === "analyzing"}
+                    onClick={() => {
+                      if (active.mode === "safe") {
+                        updateSource(active.id, { mode: "recreate" });
+                        if (active.analysisStatus === "idle") {
+                          void runAiAnalysis(active);
+                        }
+                      } else {
+                        void runAiAnalysis(active, { force: true });
                       }
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5",
-                        active.mode === "safe"
-                          ? "border-foreground bg-accent text-foreground"
-                          : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-                      )}
-                    >
-                      <ShieldCheck className="h-4 w-4" />{" "}
-                      {active.mode === "safe" ? "Modo seguro ativo" : "Modo seguro (alternativo)"}
-                    </button>
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm",
+                      active.mode === "recreate"
+                        ? "bg-[#F43F4B] text-white shadow-sm hover:bg-[#E13340]"
+                        : "border border-[#F43F4B] bg-[#F43F4B]/10 text-[#F43F4B] hover:bg-[#F43F4B]/20",
+                    )}
+                  >
+                    {active.analysisStatus === "analyzing" ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Analisando com IA…
+                      </>
+                    ) : active.mode === "recreate" && active.analysis ? (
+                      <>
+                        <RefreshCw className="h-4 w-4" />
+                        Recriar para TV
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" />
+                        Recriar para TV
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSource(active.id, {
+                        mode: active.mode === "safe" ? "recreate" : "safe",
+                      })
+                    }
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors",
+                      active.mode === "safe"
+                        ? "border-[#F8FAFC]/40 bg-[#1B2330] text-[#F8FAFC]"
+                        : "border-[#2A3443] bg-[#1B2330] text-[#94A3B8] hover:border-[#3A4659] hover:text-[#F8FAFC]",
+                    )}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {active.mode === "safe" ? "Modo seguro ativo" : "Modo seguro"}
+                  </button>
+                </div>
+              </section>
+
+              {/* Real status / error alerts */}
+              {active.analysisError && (
+                <div className="flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-amber-100">
+                      {active.analysisError.code === "MISSING_AI_KEY"
+                        ? "Análise automática indisponível no momento"
+                        : "Erro na análise automática com IA"}
+                    </p>
+                    <p className="text-amber-200/90">{active.analysisError.message}</p>
+                  </div>
+                </div>
+              )}
+
+              {segmentationNotice && (
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+                  <span>{segmentationNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSegmentationNotice(null)}
+                    className="font-medium underline hover:text-white"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              )}
+
+              {/* Studio Panels: Result Preview (prominent) + Source Crop Editor */}
+              <div className="grid gap-5 xl:grid-cols-[minmax(320px,0.82fr)_minmax(0,1.18fr)] xl:items-start">
+                {/* Painel de origem */}
+                <section
+                  ref={cropSectionRef}
+                  className="order-2 rounded-2xl border border-[#2A3443] bg-[#141A24] p-4 space-y-3 xl:order-1"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="grid h-8 w-8 place-items-center rounded-xl border border-[#2A3443] bg-[#1B2330] text-[#94A3B8]">
+                        <Crop className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-semibold text-[#F8FAFC]">Arte original</h3>
+                        <p className="text-xs text-[#94A3B8]">
+                          Arraste para marcar ou corrigir recortes
+                        </p>
+                      </div>
+                    </div>
 
                     <button
                       type="button"
@@ -651,105 +644,46 @@ function Index() {
                           validityBox: null,
                         })
                       }
-                      className="rounded-md border border-border px-3 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#2A3443] bg-[#1B2330] px-2.5 py-1.5 text-xs text-[#94A3B8] transition-colors hover:border-[#3A4659] hover:text-[#F8FAFC]"
                     >
-                      Limpar recortes
+                      <Trash2 className="h-3 w-3" /> Limpar recortes
                     </button>
                   </div>
+
+                  {active.mode === "safe" && (
+                    <p className="rounded-xl border border-[#2A3443] bg-[#1B2330] px-3 py-2 text-xs text-[#94A3B8]">
+                      Modo seguro ativo: a arte original inteira será mantida centralizada. Clique
+                      em <strong className="text-[#F8FAFC]">Recriar para TV</strong> para usar a
+                      grade horizontal.
+                    </p>
+                  )}
+
+                  <CropEditor
+                    source={active}
+                    selectedTarget={selectedTarget}
+                    drawTarget={drawTarget}
+                    onSelectTarget={setSelectedTarget}
+                    onSetDrawTarget={setDrawTarget}
+                    onChangeBox={(target, box) => handleBoxChange(active, target, box)}
+                    onCreateProductBox={(box) => handleCreateProductBox(active, box)}
+                    onDeleteTarget={(target) => handleDeleteTarget(active, target)}
+                  />
+                </section>
+
+                {/* Painel de resultado (16:9 monitor frame) */}
+                <div className="order-1 xl:order-2">
+                  <TvPreviewStage
+                    previews={activePreviews}
+                    activeIndex={activeScreenIndex}
+                    grid={settings.grid}
+                    busy={busy}
+                    onSelectIndex={setActiveScreenIndex}
+                    onExportOne={(fmt) => void exportOne(active, fmt)}
+                  />
                 </div>
+              </div>
 
-                {active.analysisStatus === "analyzing" && (
-                  <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-2.5 text-sm text-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                    Executando análise visual multimodal para identificar logo, campanha, produtos,
-                    preços, unidades e validade…
-                  </div>
-                )}
-
-                {active.analysisError && (
-                  <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-200">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                    <div className="space-y-1">
-                      <p className="font-medium">
-                        {active.analysisError.code === "MISSING_AI_KEY"
-                          ? "Análise automática indisponível no momento"
-                          : "Erro na análise automática com IA"}
-                      </p>
-                      <p className="text-xs text-amber-200/90">{active.analysisError.message}</p>
-                    </div>
-                  </div>
-                )}
-
-                {segmentationNotice && (
-                  <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
-                    <span>{segmentationNotice}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSegmentationNotice(null)}
-                      className="underline hover:text-white"
-                    >
-                      Fechar
-                    </button>
-                  </div>
-                )}
-
-                {active.mode === "safe" && (
-                  <p className="text-sm text-muted-foreground">
-                    Modo seguro alternativo ativo: a arte original inteira será exibida
-                    centralizada. Clique em <strong>Recriar para TV</strong> para usar a composição
-                    horizontal com grade de ofertas.
-                  </p>
-                )}
-
-                <CropEditor
-                  source={active}
-                  selectedTarget={selectedTarget}
-                  drawTarget={drawTarget}
-                  onSelectTarget={setSelectedTarget}
-                  onSetDrawTarget={setDrawTarget}
-                  onChangeBox={(target, box) => handleBoxChange(active, target, box)}
-                  onCreateProductBox={(box) => handleCreateProductBox(active, box)}
-                  onDeleteTarget={(target) => handleDeleteTarget(active, target)}
-                />
-              </section>
-
-              {/* Live 1920x1080 horizontal preview */}
-              <section className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="font-semibold">
-                    Prévia 1920 × 1080{" "}
-                    <span className="text-sm font-normal text-muted-foreground">
-                      · {totalScreens} tela(s) no total · Grade {settings.grid} por tela
-                    </span>
-                  </h2>
-                  <div className="flex gap-2 text-sm">
-                    <button
-                      onClick={() => exportOne(active, "jpg")}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:bg-primary/90"
-                    >
-                      <Download className="h-4 w-4" /> JPG
-                    </button>
-                    <button
-                      onClick={() => exportOne(active, "png")}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 hover:bg-accent"
-                    >
-                      <Download className="h-4 w-4" /> PNG
-                    </button>
-                  </div>
-                </div>
-                <div className="grid gap-4 xl:grid-cols-2">
-                  {(previews[active.id] ?? []).map((u, i) => (
-                    <figure key={i} className="overflow-hidden rounded-lg border border-border">
-                      <img src={u} alt={`Tela ${i + 1}`} className="aspect-video w-full" />
-                      <figcaption className="px-3 py-1.5 text-xs text-muted-foreground">
-                        Tela {i + 1} de {(previews[active.id] ?? []).length} · 1920 × 1080
-                      </figcaption>
-                    </figure>
-                  ))}
-                </div>
-              </section>
-
-              {/* Conference & Review Editor */}
+              {/* Conference & Review Cards */}
               {active.mode === "recreate" && (
                 <OfferReviewPanel
                   source={active}
@@ -804,7 +738,7 @@ function Index() {
                   onRemoveOfferBackground={(offer) => handleRemoveOfferBackground(active, offer)}
                 />
               )}
-            </>
+            </div>
           )}
         </main>
       </div>

@@ -198,9 +198,9 @@ export function CropEditor({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-muted-foreground">Modo do pincel:</span>
+          <span className="text-[#94A3B8]">Pincel:</span>
           {[
-            { id: "new-product", label: "+ Novo produto" },
+            { id: "new-product", label: "+ Produto" },
             { id: TARGET_LOGO, label: "Logo" },
             { id: TARGET_CAMPAIGN, label: "Campanha" },
             { id: TARGET_VALIDITY, label: "Validade" },
@@ -210,10 +210,10 @@ export function CropEditor({
               type="button"
               onClick={() => onSetDrawTarget(opt.id)}
               className={cn(
-                "rounded-md border px-2.5 py-1 font-medium transition-colors",
+                "rounded-lg border px-2.5 py-1 font-medium transition-colors",
                 drawTarget === opt.id
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border bg-background hover:bg-accent",
+                  ? "border-[#F43F4B] bg-[#F43F4B] text-white"
+                  : "border-[#2A3443] bg-[#1B2330] text-[#94A3B8] hover:border-[#3A4659] hover:text-[#F8FAFC]",
               )}
             >
               {opt.label}
@@ -222,8 +222,8 @@ export function CropEditor({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">
-            Arrastando agora: <strong className="text-foreground">{drawLabel}</strong>
+          <span className="text-[#94A3B8]">
+            Ativo: <strong className="text-[#F8FAFC]">{drawLabel}</strong>
           </span>
           {selectedTarget && (
             <button
@@ -232,7 +232,7 @@ export function CropEditor({
                 onDeleteTarget(selectedTarget);
                 onSelectTarget(null);
               }}
-              className="rounded-md border border-destructive px-2.5 py-1 text-destructive hover:bg-destructive/10"
+              className="rounded-lg border border-[#F43F4B]/60 bg-[#F43F4B]/10 px-2.5 py-1 font-medium text-[#F43F4B] hover:bg-[#F43F4B]/20"
             >
               Excluir selecionado
             </button>
@@ -240,12 +240,12 @@ export function CropEditor({
         </div>
       </div>
 
-      <div className="flex justify-center rounded-lg bg-muted/40 p-3">
+      <div className="flex justify-center rounded-2xl border border-[#2A3443] bg-[#0B0F17] p-3">
         <div
           ref={ref}
           data-testid="crop-canvas"
           className="relative cursor-crosshair touch-none select-none"
-          style={{ aspectRatio: `${W} / ${H}`, height: "min(62vh, 660px)", maxWidth: "100%" }}
+          style={{ aspectRatio: `${W} / ${H}`, height: "min(52vh, 540px)", maxWidth: "100%" }}
           onPointerDown={(e) => {
             onSelectTarget(null);
             start(e, "new");
